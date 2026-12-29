@@ -13,17 +13,28 @@ export function SettingSelect({
   label,
   options,
   defaultValue,
+  value,
+  onValueChange,
   icon,
   className,
 }: {
   label: string;
   options: readonly string[];
-  defaultValue: string;
+  defaultValue?: string;
+  /** Pass with onValueChange to control the select from a form. */
+  value?: string;
+  onValueChange?: (value: string) => void;
   icon?: React.ReactNode;
   className?: string;
 }) {
   return (
-    <Select defaultValue={defaultValue}>
+    <Select
+      defaultValue={defaultValue}
+      value={value}
+      onValueChange={(next) => {
+        if (next != null) onValueChange?.(next);
+      }}
+    >
       <SelectTrigger
         aria-label={label}
         className={cn(
