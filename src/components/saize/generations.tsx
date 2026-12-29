@@ -1,10 +1,12 @@
 "use client";
 
-import { createContext, use, useCallback, useSyncExternalStore } from "react";
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useAuth } from "@clerk/nextjs";
 import {
   getGenerations,
   getServerGenerations,
   subscribe,
+  syncGenerations,
   updateGenerations,
   type Generation,
 } from "@/components/saize/generations-store";
@@ -14,6 +16,10 @@ export type { Generation };
 
 type GenerationsContextValue = {
   generations: Generation[];
+  /** There are saved renders, but we don't know yet who is signed in to see them. */
+  loading: boolean;
+  /** A render was asked for and isn't confirmed yet, even if the page was reloaded since. */
+  starting: boolean;
   /** Queues a render. Resolves with an error message, or null once the run exists. */
   generate: (request: StartVideoRequest, meta: { modelName: string; presetName?: string }) => Promise<string | null>;
   dismiss: (id: string) => void;
@@ -27,47 +33,89 @@ export function useGenerations() {
   return value;
 }
 
-/** Remembers which renders this browser started. The renders themselves run on Trigger.dev. */
+/** Lists the signed-in user's renders. The renders themselves run on Trigger.dev. */
 export function GenerationsProvider({ children }: { children: React.ReactNode }) {
-  const generations = useSyncExternalStore(subscribe, getGenerations, getServerGenerations);
+  const { isLoaded, userId } = useAuth();
+  const [posting, setPosting] = useState(false);
+  const busy = useRef(false);
+  const all = useSyncExternalStore(subscribe, getGenerations, getServerGenerations);
+  const generations = useMemo(() => all.filter((g) => g.userId === userId && !g.dismissed), [all, userId]);
+
+  // Ask the server once per visit. If a reload or a dropped connection cut off its answer
+  // to Generate, keep asking until the render shows up. This only reads, it never starts one.
+  const unconfirmed = generations.some((g) => !g.run && !g.error);
+  useEffect(() => {
+    if (!userId) return;
+    void syncGenerations();
+    if (!unconfirmed || posting) return;
+    const timer = setInterval(syncGenerations, 3000);
+    return () => clearInterval(timer);
+  }, [userId, unconfirmed, posting]);
 
   const generate = useCallback<GenerationsContextValue["generate"]>(async (request, { modelName, presetName }) => {
+    if (!userId) return "Sign in to generate videos.";
+    // Clicks can arrive faster than the button gets disabled.
+    if (busy.current) return null;
+    busy.current = true;
     const id = crypto.randomUUID();
     const update = (patch: Partial<Generation>) =>
       updateGenerations((list) => list.map((g) => (g.id === id ? { ...g, ...patch } : g)));
 
     const settings = { ...request, startFrame: undefined, endFrame: undefined };
+    // Saved before the server answers, so reloading the page now doesn't lose it.
     updateGenerations((list) => [
-      { id, request: settings, modelName, presetName, startedAt: Date.now() },
+      { id, userId, request: settings, modelName, presetName, startedAt: Date.now() },
       ...list,
     ]);
 
+    // It may have been queued anyway, so leave it to syncGenerations to find out.
+    const unsure = "Lost the connection. Checking whether your video started…";
+    setPosting(true);
     try {
       const res = await fetch("/api/videos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
+        body: JSON.stringify({ ...request, id }),
       });
+      if (res.status === 502) return unsure;
       const data = (await res.json()) as StartVideoResponse | { error: string };
       if (!res.ok || "error" in data) {
         const error = "error" in data ? data.error : "Could not start the video.";
         update({ error });
         return error;
       }
-      update({ run: data });
+      if (getGenerations().some((g) => g.id !== id && g.run?.runId === data.runId)) {
+        // The server returned a render that is already listed.
+        updateGenerations((list) =>
+          list.filter((g) => g.id !== id).map((g) => (g.run?.runId === data.runId ? { ...g, dismissed: false } : g)),
+        );
+        return "You started this same video moments ago, so you weren't charged again. For another version, change something or wait 5 minutes.";
+      }
+      update({ run: data, error: undefined });
       return null;
     } catch {
-      const error = "Network error. Try again.";
-      update({ error });
-      return error;
+      return unsure;
+    } finally {
+      busy.current = false;
+      setPosting(false);
     }
-  }, []);
+  }, [userId]);
 
   const dismiss = useCallback((id: string) => {
-    updateGenerations((list) => list.filter((g) => g.id !== id));
+    updateGenerations((list) => list.map((g) => (g.id === id ? { ...g, dismissed: true } : g)));
   }, []);
 
   return (
-    <GenerationsContext value={{ generations, generate, dismiss }}>{children}</GenerationsContext>
+    <GenerationsContext
+      value={{
+        generations,
+        loading: !isLoaded && all.some((g) => !g.dismissed),
+        starting: posting || unconfirmed,
+        generate,
+        dismiss,
+      }}
+    >
+      {children}
+    </GenerationsContext>
   );
 }

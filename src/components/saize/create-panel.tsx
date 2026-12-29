@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { useAuth, useClerk } from "@clerk/nextjs";
 import {
   ArrowLeftRightIcon,
   ClockIcon,
@@ -18,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Toggle } from "@/components/ui/toggle";
 import { CreditCost } from "@/components/saize/credit-cost";
 import { Frame, FrameTag } from "@/components/saize/frame";
+import { useDraft } from "@/components/saize/draft-store";
 import { useGenerations } from "@/components/saize/generations";
 import { PresetPickerDialog } from "@/components/saize/preset-picker-dialog";
 import { SettingSelect } from "@/components/saize/settings";
@@ -40,25 +42,22 @@ export function CreatePanel({
   supportsAudio: boolean;
   aspects: readonly StartVideoRequest["aspect"][];
 }) {
-  const { generate } = useGenerations();
+  const { generate, starting } = useGenerations();
+  const { isLoaded, isSignedIn } = useAuth();
+  const { openSignIn } = useClerk();
   const router = useRouter();
   const pathname = usePathname();
 
-  const [prompt, setPrompt] = useState(
-    "The keeper climbs the last stairs as the lamp ignites, dust drifting through warm light.",
-  );
-  const [duration, setDuration] = useState<StartVideoRequest["duration"]>(5);
-  const [aspect, setAspect] = useState<StartVideoRequest["aspect"]>("16:9");
-  const [resolution, setResolution] = useState<StartVideoRequest["resolution"]>("720p");
-  const [sound, setSound] = useState(true);
-  const [startFrame, setStartFrame] = useState<string>();
-  const [endFrame, setEndFrame] = useState<string>();
-  const [submitting, setSubmitting] = useState(false);
+  const [{ prompt, duration, aspect, resolution, sound, startFrame, endFrame }, updateDraft] = useDraft();
   const [error, setError] = useState<string>();
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    setSubmitting(true);
+    if (!isSignedIn) {
+      // A dialog, so the prompt and settings are still here afterwards.
+      openSignIn({ fallbackRedirectUrl: pathname, signUpFallbackRedirectUrl: pathname });
+      return;
+    }
     setError(undefined);
     if (pathname !== "/create") router.push("/create");
 
@@ -75,7 +74,6 @@ export function CreatePanel({
       },
       { modelName: modelLabel.split(" · ")[0], presetName: preset.name },
     );
-    setSubmitting(false);
     if (failure) setError(failure);
   }
 
@@ -130,8 +128,8 @@ export function CreatePanel({
 
         {/* Start / end frames */}
         <div className="grid shrink-0 grid-cols-2 gap-2">
-          <FrameSlot label="Start frame" image={startFrame} onChange={setStartFrame} onError={setError} />
-          <FrameSlot label="End frame" image={endFrame} onChange={setEndFrame} onError={setError} />
+          <FrameSlot label="Start frame" image={startFrame} onChange={(startFrame) => updateDraft({ startFrame })} onError={setError} />
+          <FrameSlot label="End frame" image={endFrame} onChange={(endFrame) => updateDraft({ endFrame })} onError={setError} />
         </div>
 
         {/* Prompt */}
@@ -143,7 +141,7 @@ export function CreatePanel({
             <Textarea
               id="prompt"
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => updateDraft({ prompt: e.target.value })}
               maxLength={2000}
               placeholder="Describe the shot: subject, action, light."
               className="min-h-[60px] resize-none border-0 bg-transparent p-0 text-sm leading-5 shadow-none focus-visible:ring-0 dark:bg-transparent"
@@ -162,7 +160,7 @@ export function CreatePanel({
             </Toggle>
             <Toggle
               pressed={supportsAudio && sound}
-              onPressedChange={setSound}
+              onPressedChange={(sound) => updateDraft({ sound })}
               disabled={!supportsAudio}
               title={supportsAudio ? undefined : "This model renders silent video"}
               size="sm"
@@ -191,21 +189,21 @@ export function CreatePanel({
               label="Duration"
               options={durations.map((d) => `${d}s`)}
               value={`${duration}s`}
-              onValueChange={(v) => setDuration(Number.parseInt(v) as StartVideoRequest["duration"])}
+              onValueChange={(v) => updateDraft({ duration: Number.parseInt(v) as StartVideoRequest["duration"] })}
               icon={<ClockIcon className="size-3 text-muted-foreground" />}
             />
             <SettingSelect
               label="Aspect ratio"
               options={aspects}
               value={aspect}
-              onValueChange={(v) => setAspect(v as StartVideoRequest["aspect"])}
+              onValueChange={(v) => updateDraft({ aspect: v as StartVideoRequest["aspect"] })}
               icon={<RectangleHorizontalIcon className="size-3 text-muted-foreground" />}
             />
             <SettingSelect
               label="Resolution"
               options={resolutions}
               value={resolution}
-              onValueChange={(v) => setResolution(v as StartVideoRequest["resolution"])}
+              onValueChange={(v) => updateDraft({ resolution: v as StartVideoRequest["resolution"] })}
             />
           </div>
           {startFrame && (
@@ -223,15 +221,23 @@ export function CreatePanel({
           <Button
             type="submit"
             variant="brand"
-            disabled={submitting || prompt.trim().length === 0}
+            disabled={!isLoaded || starting || prompt.trim().length === 0}
             className="h-[50px] w-full gap-2.5 rounded-xl text-[15px]"
           >
-            {submitting ? "Starting…" : "Generate"}
-            <CreditCost amount={credits.perGeneration} tone="onBrand" />
+            {isLoaded && !isSignedIn ? (
+              "Sign in to generate"
+            ) : (
+              <>
+                {starting ? "Starting…" : "Generate"}
+                <CreditCost amount={credits.perGeneration} tone="onBrand" />
+              </>
+            )}
           </Button>
-          <p className="text-center text-xs text-muted-foreground">
-            {credits.balance.toLocaleString("en-US")} credits left
-          </p>
+          {isSignedIn && (
+            <p className="text-center text-xs text-muted-foreground">
+              {credits.balance.toLocaleString("en-US")} credits left
+            </p>
+          )}
         </div>
       </form>
     </aside>

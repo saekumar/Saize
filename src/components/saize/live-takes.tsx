@@ -6,12 +6,21 @@ import { AlertTriangleIcon, DownloadIcon, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useGenerations, type Generation } from "@/components/saize/generations";
+import { syncGenerations, updateGenerations } from "@/components/saize/generations-store";
+import { failureMessage, warningsOf } from "@/lib/video/request";
 import { cn } from "@/lib/utils";
 import type { generateVideo } from "@/trigger/generate-video";
 
-/** This browser's real renders, newest first, above the History rows. */
+/** The signed-in user's real renders, newest first, above the History rows. */
 export function LiveTakes() {
-  const { generations } = useGenerations();
+  const { generations, loading } = useGenerations();
+  if (loading) {
+    return (
+      <div role="status" className="aspect-video w-full max-w-[680px] animate-pulse rounded-[14px] border bg-card">
+        <span className="sr-only">Loading your videos…</span>
+      </div>
+    );
+  }
   if (generations.length === 0) return null;
 
   return (
@@ -31,29 +40,37 @@ type Take = {
 };
 
 /** Follows a render's Trigger.dev run live, without polling our own server. */
-function useTake({ run: started, error: startError }: Generation): Take {
+function useTake({ id, run: started, error, completed, warnings: savedWarnings }: Generation): Take {
+  const finished = completed || error !== undefined;
   const { run, error: connectionError } = useRealtimeRun<typeof generateVideo>(started?.runId, {
     accessToken: started?.accessToken,
-    enabled: started !== undefined,
+    enabled: started !== undefined && !finished,
     // The prompt is already on screen and the video is played from our own route.
     skipColumns: ["payload", "output"],
   });
-  const warnings = Array.isArray(run?.metadata?.warnings) ? run.metadata.warnings.map(String) : [];
+  const warnings = run ? warningsOf(run.metadata) : (savedWarnings ?? []);
 
-  if (startError) return { status: "error", error: startError, warnings };
+  // Remember a finished video, so it shows straight away after a reload.
+  const justFinished = run?.isSuccess === true && !completed;
+  useEffect(() => {
+    if (!justFinished) return;
+    updateGenerations((list) => list.map((g) => (g.id === id ? { ...g, completed: true, warnings } : g)));
+  });
+
+  // Losing the live connection says nothing about the render, so check on it through our server instead.
+  const connectionLost = connectionError !== undefined && !finished && !run?.isCompleted;
+  useEffect(() => {
+    if (!connectionLost) return;
+    void syncGenerations();
+    const timer = setInterval(syncGenerations, 10_000);
+    return () => clearInterval(timer);
+  }, [connectionLost]);
+
+  if (error) return { status: "error", error, warnings };
   if (!started) return { status: "starting", warnings };
-  if (run?.isSuccess) return { status: "completed", url: `/api/videos/${started.runId}`, warnings };
+  if (completed || run?.isSuccess) return { status: "completed", url: `/api/videos/${started.runId}`, warnings };
   if (run?.isCompleted) return { status: "error", error: failureMessage(run), warnings };
-  if (connectionError) {
-    return { status: "error", error: "Lost the live connection. The render may still finish on Trigger.dev.", warnings };
-  }
   return { status: run?.startedAt ? "rendering" : "queued", warnings };
-}
-
-function failureMessage(run: { status: string; error?: { message: string } }) {
-  if (run.status === "EXPIRED") return "No worker picked this render up in time. Check that Trigger.dev is running.";
-  if (run.status === "CANCELED") return "This render was cancelled.";
-  return run.error?.message || "The render failed. Try again.";
 }
 
 function LiveTakeRow({ generation: g }: { generation: Generation }) {
