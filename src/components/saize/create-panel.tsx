@@ -22,7 +22,7 @@ import { useGenerations } from "@/components/saize/generations";
 import { PresetPickerDialog } from "@/components/saize/preset-picker-dialog";
 import { SettingSelect } from "@/components/saize/settings";
 import { credits, presets, selectedPresetId } from "@/lib/mock-data";
-import { durations, resolutions, type StartVideoRequest } from "@/lib/video/request";
+import { durations, MAX_FRAME_CHARS, resolutions, type StartVideoRequest } from "@/lib/video/request";
 
 const preset = presets.find((p) => p.id === selectedPresetId)!;
 const MAX_FRAME_BYTES = 10 * 1024 * 1024;
@@ -238,6 +238,21 @@ export function CreatePanel({
   );
 }
 
+/** Re-encodes an image so it fits the render task's input limit. Video output is 1080p at most. */
+async function shrinkFrame(file: File) {
+  const image = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  for (const [longestSide, quality] of [[1920, 0.9], [1920, 0.75], [1280, 0.8], [1280, 0.6]]) {
+    const scale = Math.min(1, longestSide / Math.max(image.width, image.height));
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", quality);
+    if (dataUrl.length <= MAX_FRAME_CHARS) return dataUrl;
+  }
+  throw new Error("Image is too detailed to shrink.");
+}
+
 /** Upload slot for an optional start or end frame, shown as a thumbnail once picked. */
 function FrameSlot({
   label,
@@ -252,15 +267,17 @@ function FrameSlot({
 }) {
   const input = useRef<HTMLInputElement>(null);
 
-  function onFile(file: File | undefined) {
+  async function onFile(file: File | undefined) {
     if (!file) return;
     if (file.size > MAX_FRAME_BYTES) {
       onError(`${label} must be under 10 MB.`);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => onChange(reader.result as string);
-    reader.readAsDataURL(file);
+    try {
+      onChange(await shrinkFrame(file));
+    } catch {
+      onError(`${label} could not be read. Try a different image.`);
+    }
   }
 
   if (image) {

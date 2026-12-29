@@ -152,13 +152,13 @@ export function TakeRow({ take }: { take: Take }) {
   const rendering = take.status === "rendering";
 
   return (
-    <article className="flex gap-5">
+    <article className="flex flex-wrap gap-5">
       {rendering ? (
-        <div className="grid aspect-video max-w-[680px] min-w-0 flex-[1.9]">
+        <div className="grid aspect-video max-w-[680px] min-w-[min(100%,280px)] flex-[1.9]">
           <RenderingFrame take={take} />
         </div>
       ) : (
-        <Link href={`/takes/${take.id}`} className="max-w-[680px] min-w-0 flex-[1.9]" aria-label="Open take">
+        <Link href={`/takes/${take.id}`} className="max-w-[680px] min-w-[min(100%,280px)] flex-[1.9]" aria-label="Open take">
           <Frame swatch={take.swatch} className="flex aspect-video items-center justify-center rounded-[14px]">
             <PlayButton />
           </Frame>

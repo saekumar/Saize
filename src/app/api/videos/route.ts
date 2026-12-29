@@ -1,11 +1,11 @@
-import { APICallError, experimental_startVideo as startVideo } from "ai";
-import { buildPrompt, outputSize, videoBackend, warningMessages } from "@/lib/video/model";
+import { auth, tasks } from "@trigger.dev/sdk";
+import { videoBackend } from "@/lib/video/model";
 import { startVideoRequest, type StartVideoResponse } from "@/lib/video/request";
+import type { generateVideo } from "@/trigger/generate-video";
 
 /**
- * Starts a render on the active videoBackend and returns at once with an
- * opaque operation reference. The client polls POST /api/videos/status with it,
- * so no request has to stay open for the minutes a render takes.
+ * Queues a render as a generate-video run on Trigger.dev and returns at once.
+ * The browser follows the run live with the returned read-only token.
  */
 export async function POST(request: Request) {
   const parsed = startVideoRequest.safeParse(await request.json().catch(() => null));
@@ -22,37 +22,20 @@ export async function POST(request: Request) {
   if (!input.startFrame && !videoBackend.aspects.includes(input.aspect)) {
     return Response.json({ error: `${videoBackend.label} can't render ${input.aspect}.` }, { status: 400 });
   }
-  const frameImages = [
-    ...(input.startFrame ? [{ image: input.startFrame, frameType: "first_frame" as const }] : []),
-    ...(input.endFrame ? [{ image: input.endFrame, frameType: "last_frame" as const }] : []),
-  ];
+  if (!process.env.TRIGGER_SECRET_KEY) {
+    return Response.json({ error: "TRIGGER_SECRET_KEY is not set in .env." }, { status: 500 });
+  }
 
   try {
-    const result = await startVideo({
-      model: videoBackend.model,
-      prompt: buildPrompt(input),
-      duration: input.duration,
-      ...(videoBackend.supportsAudio && { generateAudio: input.sound }),
-      // With a start frame the output inherits the image's shape.
-      aspectRatio: input.startFrame ? "adaptive" : input.aspect,
-      resolution: outputSize(input),
-      ...(frameImages.length > 0 && { frameImages }),
+    const run = await tasks.trigger<typeof generateVideo>("generate-video", input);
+    const accessToken = await auth.createPublicToken({
+      scopes: { read: { runs: [run.id] } },
+      // As long as Google keeps the finished video.
+      expirationTime: "48hr",
     });
-
-    return Response.json({
-      operation: result.operation,
-      warnings: warningMessages(result.warnings),
-    } satisfies StartVideoResponse);
+    return Response.json({ runId: run.id, accessToken } satisfies StartVideoResponse);
   } catch (error) {
-    console.error("[videos] start failed", error);
-    const status = APICallError.isInstance(error) ? (error.statusCode ?? 502) : 502;
-    return Response.json({ error: errorMessage(error) }, { status });
+    console.error("[videos] could not queue the render", error);
+    return Response.json({ error: "Could not queue the render. Try again." }, { status: 502 });
   }
-}
-
-function errorMessage(error: unknown) {
-  if (APICallError.isInstance(error) && (error.statusCode === 401 || error.statusCode === 403)) {
-    return `The video service rejected the key. Check ${videoBackend.keyName} in .env.`;
-  }
-  return error instanceof Error ? error.message : "Could not start the video.";
 }

@@ -5,11 +5,13 @@ export const durations = [5, 10] as const;
 export const aspects = ["16:9", "9:16", "1:1"] as const;
 export const resolutions = ["720p", "1080p"] as const;
 
-/** Uploaded frames travel as data URLs; ~10 MB of image is plenty for a still. */
+/** Frames travel as data URLs. Trigger.dev caps a task's input at 3 MB, so two frames must fit in that. */
+export const MAX_FRAME_CHARS = 1_400_000;
+
 const frameImage = z
   .string()
   .startsWith("data:image/")
-  .max(14_000_000)
+  .max(MAX_FRAME_CHARS)
   .optional();
 
 export const startVideoRequest = z.object({
@@ -25,14 +27,8 @@ export const startVideoRequest = z.object({
 
 export type StartVideoRequest = z.infer<typeof startVideoRequest>;
 
-/** What POST /api/videos returns. `operation` is opaque; send it back to check status. */
+/** What POST /api/videos returns: the Trigger.dev run, and a token that can only read that run. */
 export type StartVideoResponse = {
-  operation: unknown;
-  warnings: string[];
+  runId: string;
+  accessToken: string;
 };
-
-/** What POST /api/videos/status returns. */
-export type VideoStatusResponse =
-  | { status: "pending" }
-  | { status: "completed"; url: string; mediaType: string; warnings: string[] }
-  | { status: "error"; error: string };
