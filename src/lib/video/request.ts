@@ -27,8 +27,42 @@ export const startVideoRequest = z.object({
 
 export type StartVideoRequest = z.infer<typeof startVideoRequest>;
 
+/** What POST /api/videos accepts: the settings, plus the id the browser already lists the video under. */
+export const queueVideoRequest = startVideoRequest.extend({ id: z.uuid() });
+
+/** The settings worth showing again later. The frames are too big to keep. */
+export const videoSettings = startVideoRequest.omit({ startFrame: true, endFrame: true });
+
+export type VideoSettings = z.infer<typeof videoSettings>;
+
 /** What POST /api/videos returns: the Trigger.dev run, and a token that can only read that run. */
 export type StartVideoResponse = {
   runId: string;
   accessToken: string;
 };
+
+/** One of the signed-in user's videos, as GET /api/videos lists it. */
+export type SavedVideo = {
+  id: string;
+  userId: string;
+  request: VideoSettings;
+  presetName?: string;
+  modelName: string;
+  startedAt: number;
+  run: StartVideoResponse;
+  completed: boolean;
+  /** Why the render failed, if it did. */
+  error?: string;
+  warnings: string[];
+};
+
+/** What to tell the user about a run that ended without a video. */
+export function failureMessage(run: { status: string; error?: { message: string } }) {
+  if (run.status === "EXPIRED") return "No worker picked this render up in time. Check that Trigger.dev is running.";
+  if (run.status === "CANCELED") return "This render was cancelled.";
+  return run.error?.message || "The render failed. Try again.";
+}
+
+export function warningsOf(metadata: Record<string, unknown> | undefined) {
+  return Array.isArray(metadata?.warnings) ? metadata.warnings.map(String) : [];
+}

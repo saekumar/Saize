@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import { ZapIcon } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/saize/logo";
 import { credits } from "@/lib/mock-data";
 import { cn } from "@/lib/utils";
@@ -51,19 +52,29 @@ export function TopNav() {
         </nav>
       </div>
 
-      <div className="flex items-center gap-3">
-        <div className="flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px]">
-          <ZapIcon className="size-3.5 fill-brand text-brand" aria-hidden />
-          <span className="font-semibold tabular-nums">
-            {credits.balance.toLocaleString("en-US")}
-          </span>
-          <span className="text-muted-foreground">credits</span>
-        </div>
-        <Avatar className="size-9">
-          <AvatarFallback className="bg-gradient-to-br from-[#6B4A3A] to-[#2B2F3A] text-[13px] font-semibold">
-            MK
-          </AvatarFallback>
-        </Avatar>
+      <div className="flex h-9 items-center gap-3">
+        <Show when="signed-out">
+          <SignInButton mode="modal">
+            <Button variant="ghost" className="h-9 rounded-lg px-3 text-sm">
+              Sign in
+            </Button>
+          </SignInButton>
+          <SignUpButton mode="modal">
+            <Button variant="brand" className="h-9 rounded-lg px-3.5 text-sm">
+              Sign up
+            </Button>
+          </SignUpButton>
+        </Show>
+        <Show when="signed-in">
+          <div className="flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px]">
+            <ZapIcon className="size-3.5 fill-brand text-brand" aria-hidden />
+            <span className="font-semibold tabular-nums">
+              {credits.balance.toLocaleString("en-US")}
+            </span>
+            <span className="text-muted-foreground">credits</span>
+          </div>
+          <UserButton appearance={{ elements: { avatarBox: "size-9" } }} />
+        </Show>
       </div>
     </header>
   );

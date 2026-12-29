@@ -1,11 +1,16 @@
+import { auth } from "@clerk/nextjs/server";
 import { NotFoundError, runs } from "@trigger.dev/sdk";
 import { downloadGeminiFile, isGeminiFile } from "@/lib/video/gemini-omni";
+import { ownerTag } from "@/lib/video/owner";
 import type { generateVideo } from "@/trigger/generate-video";
 
 const PASSED_HEADERS = ["content-type", "content-length", "content-range"];
 
-/** Plays or downloads the finished video of a generate-video run. */
+/** Plays or downloads the finished video of a generate-video run, for the user who made it. */
 export async function GET(request: Request, ctx: RouteContext<"/api/videos/[runId]">) {
+  const { userId } = await auth();
+  if (!userId) return new Response("Sign in to watch this video.", { status: 401 });
+
   const { runId } = await ctx.params;
 
   let run;
@@ -16,7 +21,8 @@ export async function GET(request: Request, ctx: RouteContext<"/api/videos/[runI
     console.error("[videos] could not read the run", error);
     return new Response("Could not load the video.", { status: 502 });
   }
-  if (run.taskIdentifier !== "generate-video" || !run.output) {
+  // Someone else's video looks the same as one that doesn't exist.
+  if (run.taskIdentifier !== "generate-video" || !run.tags.includes(ownerTag(userId)) || !run.output) {
     return new Response("Video not found.", { status: 404 });
   }
 
