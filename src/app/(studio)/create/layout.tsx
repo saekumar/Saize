@@ -6,7 +6,7 @@ import { videoBackend } from "@/lib/video/model";
 /**
  * The Create workspace. The settings panel and the History header stay put
  * while /create, /create/grid and /create/how-it-works swap the output area.
- * GenerationsProvider keeps this session's renders polling across those views.
+ * GenerationsProvider keeps the list of this browser's renders across those views.
  */
 export default function CreateLayout({ children }: LayoutProps<"/create">) {
   return (

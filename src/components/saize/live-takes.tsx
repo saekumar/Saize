@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRealtimeRun } from "@trigger.dev/react-hooks";
 import { AlertTriangleIcon, DownloadIcon, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useGenerations, type Generation } from "@/components/saize/generations";
 import { cn } from "@/lib/utils";
+import type { generateVideo } from "@/trigger/generate-video";
 
-/** This session's real renders, newest first, above the History rows. */
+/** This browser's real renders, newest first, above the History rows. */
 export function LiveTakes() {
   const { generations } = useGenerations();
   if (generations.length === 0) return null;
@@ -21,46 +23,82 @@ export function LiveTakes() {
   );
 }
 
+type Take = {
+  status: "starting" | "queued" | "rendering" | "completed" | "error";
+  url?: string;
+  error?: string;
+  warnings: string[];
+};
+
+/** Follows a render's Trigger.dev run live, without polling our own server. */
+function useTake({ run: started, error: startError }: Generation): Take {
+  const { run, error: connectionError } = useRealtimeRun<typeof generateVideo>(started?.runId, {
+    accessToken: started?.accessToken,
+    enabled: started !== undefined,
+    // The prompt is already on screen and the video is played from our own route.
+    skipColumns: ["payload", "output"],
+  });
+  const warnings = Array.isArray(run?.metadata?.warnings) ? run.metadata.warnings.map(String) : [];
+
+  if (startError) return { status: "error", error: startError, warnings };
+  if (!started) return { status: "starting", warnings };
+  if (run?.isSuccess) return { status: "completed", url: `/api/videos/${started.runId}`, warnings };
+  if (run?.isCompleted) return { status: "error", error: failureMessage(run), warnings };
+  if (connectionError) {
+    return { status: "error", error: "Lost the live connection. The render may still finish on Trigger.dev.", warnings };
+  }
+  return { status: run?.startedAt ? "rendering" : "queued", warnings };
+}
+
+function failureMessage(run: { status: string; error?: { message: string } }) {
+  if (run.status === "EXPIRED") return "No worker picked this render up in time. Check that Trigger.dev is running.";
+  if (run.status === "CANCELED") return "This render was cancelled.";
+  return run.error?.message || "The render failed. Try again.";
+}
+
 function LiveTakeRow({ generation: g }: { generation: Generation }) {
   const { dismiss } = useGenerations();
+  const take = useTake(g);
   const aspectClass =
     g.request.aspect === "9:16" ? "aspect-[9/16] max-h-[420px]" : g.request.aspect === "1:1" ? "aspect-square max-h-[420px]" : "aspect-video";
 
   return (
-    <article className="flex gap-5">
-      <div className="flex max-w-[680px] min-w-0 flex-[1.9] justify-center">
-        {g.status === "completed" && g.url ? (
+    <article className="flex flex-wrap gap-5">
+      <div className="flex max-w-[680px] min-w-[min(100%,280px)] flex-[1.9] justify-center">
+        {take.status === "completed" ? (
           <video
-            src={g.url}
+            src={take.url}
             controls
             playsInline
             loop
             className={cn("w-full rounded-[14px] bg-black object-contain", aspectClass)}
           />
-        ) : g.status === "error" ? (
+        ) : take.status === "error" ? (
           <div className={cn("flex w-full flex-col items-center justify-center gap-2 rounded-[14px] border border-destructive/40 bg-card p-6 text-center", aspectClass)}>
             <AlertTriangleIcon className="size-6 text-destructive" aria-hidden />
             <p className="text-sm font-semibold">Render failed</p>
-            <p className="max-w-sm text-xs text-muted-foreground">{g.error}</p>
+            <p className="max-w-sm text-xs text-muted-foreground">{take.error}</p>
           </div>
         ) : (
-          <RenderingState generation={g} className={aspectClass} />
+          <RenderingState generation={g} status={take.status} className={aspectClass} />
         )}
       </div>
 
       <div className="flex min-w-[300px] flex-1 flex-col gap-3.5 pt-1">
         <div className="flex items-center justify-between gap-2">
-          {g.status === "completed" ? (
-            <span className="eyebrow">Just now</span>
-          ) : g.status === "error" ? (
+          {take.status === "completed" ? (
+            <span className="eyebrow">
+              {new Date(g.startedAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" })}
+            </span>
+          ) : take.status === "error" ? (
             <span className="text-xs font-semibold tracking-[0.08em] text-destructive uppercase">Failed</span>
           ) : (
             <span className="flex items-center gap-2 text-xs font-semibold tracking-[0.08em] uppercase">
               <span className="size-2 animate-pulse rounded-full bg-brand" aria-hidden />
-              {g.status === "starting" ? "Queuing" : "In progress"}
+              {take.status === "rendering" ? "In progress" : "Queued"}
             </span>
           )}
-          {(g.status === "completed" || g.status === "error") && (
+          {(take.status === "completed" || take.status === "error") && (
             <Button
               variant="ghost"
               size="icon"
@@ -85,19 +123,19 @@ function LiveTakeRow({ generation: g }: { generation: Generation }) {
             ))}
         </div>
 
-        {g.warnings.length > 0 && (
+        {take.warnings.length > 0 && (
           <ul className="flex flex-col gap-1 text-xs text-muted-foreground">
-            {g.warnings.map((w) => (
+            {take.warnings.map((w) => (
               <li key={w}>Note: {w}</li>
             ))}
           </ul>
         )}
 
-        {g.status === "completed" && g.url && (
+        {take.status === "completed" && (
           <div className="flex flex-wrap gap-1.5">
             <Button
               nativeButton={false}
-              render={<a href={g.url} download={`saize-${g.id.slice(0, 8)}.mp4`} target="_blank" rel="noreferrer" />}
+              render={<a href={take.url} download={`saize-${g.id.slice(0, 8)}.mp4`} />}
               className="h-[34px] gap-1.5 rounded-[9px] px-3 text-[13px] font-bold"
             >
               <DownloadIcon className="size-3.5" />
@@ -111,7 +149,15 @@ function LiveTakeRow({ generation: g }: { generation: Generation }) {
 }
 
 /** The video APIs report no percentage, so show elapsed time instead of a fake bar. */
-function RenderingState({ generation, className }: { generation: Generation; className?: string }) {
+function RenderingState({
+  generation,
+  status,
+  className,
+}: {
+  generation: Generation;
+  status: Take["status"];
+  className?: string;
+}) {
   const elapsed = useElapsed(generation.startedAt);
 
   return (
@@ -132,7 +178,7 @@ function RenderingState({ generation, className }: { generation: Generation; cla
         {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}
       </span>
       <p className="relative text-[13px] text-muted-foreground">
-        {generation.status === "starting" ? `Sending to ${generation.modelName}…` : "Rendering · usually a few minutes"}
+        {status === "rendering" ? "Rendering · usually a few minutes" : "Waiting for a render worker…"}
       </p>
     </div>
   );

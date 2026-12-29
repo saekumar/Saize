@@ -6,7 +6,8 @@ import {
 } from "@ai-sdk/provider";
 import { z } from "zod";
 
-const BASE_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const API_URL = "https://generativelanguage.googleapis.com/v1beta";
+const INTERACTIONS_URL = `${API_URL}/interactions`;
 
 /**
  * Gemini Omni as an AI SDK video model. The SDK's Google provider only covers
@@ -38,7 +39,7 @@ export function geminiOmni(modelId: string, apiKey: string | undefined): VideoMo
         });
       }
 
-      const { value, headers } = await callGoogle(BASE_URL, apiKey, options, {
+      const { value, headers } = await callGoogle(INTERACTIONS_URL, interactionSchema, apiKey, options, {
         model: modelId,
         background: true,
         input: [
@@ -47,6 +48,8 @@ export function geminiOmni(modelId: string, apiKey: string | undefined): VideoMo
         ],
         response_format: {
           type: "video",
+          // A link instead of inline data, which is limited to small videos.
+          delivery: "uri",
           ...(options.duration && { duration: `${options.duration}s` }),
           ...(options.resolution && { resolution: resolutionTier(options.resolution) }),
           ...(options.aspectRatio && options.aspectRatio !== "adaptive" && { aspect_ratio: options.aspectRatio }),
@@ -63,20 +66,30 @@ export function geminiOmni(modelId: string, apiKey: string | undefined): VideoMo
 
     async doStatus(options) {
       const { interactionId } = operationSchema.parse(options.operation);
-      const { value, headers } = await callGoogle(`${BASE_URL}/${encodeURIComponent(interactionId)}`, apiKey, options);
+      const { value, headers } = await callGoogle(
+        `${INTERACTIONS_URL}/${encodeURIComponent(interactionId)}`,
+        interactionSchema,
+        apiKey,
+        options,
+      );
       const response = { timestamp: new Date(), modelId, headers };
 
       if (value.status === "in_progress") return { status: "pending", response };
 
       const output = (value.steps ?? []).filter((s) => s.type === "model_output").flatMap((s) => s.content ?? []);
-      const video = output.find((c) => c.type === "video" && c.data);
-      if (value.status === "completed" && video?.data) {
-        return {
-          status: "completed",
-          videos: [{ type: "base64", data: video.data, mediaType: video.mime_type ?? "video/mp4" }],
-          warnings: [],
-          response,
-        };
+      const video = output.find((c) => c.type === "video" && (c.uri || c.data));
+      if (value.status === "completed" && video) {
+        const mediaType = video.mime_type ?? "video/mp4";
+        if (video.uri) {
+          // The file can still be processing after the render itself is done.
+          const state = await fileState(video.uri, apiKey, options);
+          if (state === "FAILED") return { status: "error", error: "Gemini could not save the video.", response };
+          if (state !== "ACTIVE") return { status: "pending", response };
+          return { status: "completed", videos: [{ type: "url", url: video.uri, mediaType }], warnings: [], response };
+        }
+        if (video.data) {
+          return { status: "completed", videos: [{ type: "base64", data: video.data, mediaType }], warnings: [], response };
+        }
       }
 
       // Safety blocks and quota limits also land here, sometimes explained only in text.
@@ -88,6 +101,33 @@ export function geminiOmni(modelId: string, apiKey: string | undefined): VideoMo
     },
   };
 }
+
+/** True for files stored by Google, which only open with our API key. */
+export function isGeminiFile(url: string) {
+  return url.startsWith(`${API_URL}/files/`);
+}
+
+/** Fetches a generated file. Only ever sends the key to Google's own API. */
+export function downloadGeminiFile(url: string, options: { range: string | null; signal: AbortSignal }) {
+  if (!isGeminiFile(url)) throw new Error("Not a Gemini file.");
+  return fetch(url, {
+    headers: {
+      "x-goog-api-key": process.env.GEMINI_API_KEY ?? "",
+      ...(options.range && { range: options.range }),
+    },
+    signal: options.signal,
+    cache: "no-store",
+  });
+}
+
+async function fileState(uri: string, apiKey: string | undefined, options: CallOptions) {
+  const id = /\/files\/([\w-]+)/.exec(uri)?.[1];
+  if (!id) throw new Error("Gemini returned a video link we don't recognise.");
+  const { value } = await callGoogle(`${API_URL}/files/${id}`, fileSchema, apiKey, options);
+  return value.state;
+}
+
+const fileSchema = z.object({ state: z.string() });
 
 const operationSchema = z.object({ interactionId: z.string().min(1) });
 
@@ -105,6 +145,7 @@ const interactionSchema = z.object({
               type: z.string(),
               text: z.string().nullish(),
               data: z.string().nullish(),
+              uri: z.string().nullish(),
               mime_type: z.string().nullish(),
             }),
           )
@@ -114,11 +155,14 @@ const interactionSchema = z.object({
     .nullish(),
 });
 
+type CallOptions = { headers?: Record<string, string | undefined>; abortSignal?: AbortSignal };
+
 /** POSTs when a body is given, otherwise GETs. The key goes in a header, never in the URL. */
-async function callGoogle(
+async function callGoogle<T>(
   url: string,
+  schema: z.ZodType<T>,
   apiKey: string | undefined,
-  options: { headers?: Record<string, string | undefined>; abortSignal?: AbortSignal },
+  options: CallOptions,
   body?: unknown,
 ) {
   if (!apiKey) throw new Error("GEMINI_API_KEY is not set.");
@@ -141,7 +185,7 @@ async function callGoogle(
     });
   }
   return {
-    value: interactionSchema.parse(JSON.parse(responseBody)),
+    value: schema.parse(JSON.parse(responseBody)),
     headers: Object.fromEntries(res.headers),
   };
 }
