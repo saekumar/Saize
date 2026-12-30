@@ -30,6 +30,9 @@ export type StartVideoRequest = z.infer<typeof startVideoRequest>;
 /** What POST /api/videos accepts: the settings, plus the id the browser already lists the video under. */
 export const queueVideoRequest = startVideoRequest.extend({ id: z.uuid() });
 
+/** What the generate-video task gets: the settings, plus the database row to keep up to date. */
+export const renderVideoRequest = startVideoRequest.extend({ videoId: z.uuid() });
+
 /** The settings worth showing again later. The frames are too big to keep. */
 export const videoSettings = startVideoRequest.omit({ startFrame: true, endFrame: true });
 
@@ -49,12 +52,17 @@ export type SavedVideo = {
   presetName?: string;
   modelName: string;
   startedAt: number;
-  run: StartVideoResponse;
+  /** The token is only there while there is something left to follow. */
+  run: { runId: string; accessToken?: string };
   completed: boolean;
   /** Why the render failed, if it did. */
   error?: string;
   warnings: string[];
 };
+
+export function isUnfinished(status: string) {
+  return status === "queued" || status === "rendering";
+}
 
 /** What to tell the user about a run that ended without a video. */
 export function failureMessage(run: { status: string; error?: { message: string } }) {

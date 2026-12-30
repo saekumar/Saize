@@ -40,11 +40,11 @@ type Take = {
 };
 
 /** Follows a render's Trigger.dev run live, without polling our own server. */
-function useTake({ id, run: started, error, completed, warnings: savedWarnings }: Generation): Take {
+function useTake({ id, userId, run: started, error, completed, warnings: savedWarnings }: Generation): Take {
   const finished = completed || error !== undefined;
   const { run, error: connectionError } = useRealtimeRun<typeof generateVideo>(started?.runId, {
     accessToken: started?.accessToken,
-    enabled: started !== undefined && !finished,
+    enabled: started?.accessToken !== undefined && !finished,
     // The prompt is already on screen and the video is played from our own route.
     skipColumns: ["payload", "output"],
   });
@@ -61,10 +61,10 @@ function useTake({ id, run: started, error, completed, warnings: savedWarnings }
   const connectionLost = connectionError !== undefined && !finished && !run?.isCompleted;
   useEffect(() => {
     if (!connectionLost) return;
-    void syncGenerations();
-    const timer = setInterval(syncGenerations, 10_000);
+    void syncGenerations(userId);
+    const timer = setInterval(() => syncGenerations(userId), 10_000);
     return () => clearInterval(timer);
-  }, [connectionLost]);
+  }, [connectionLost, userId]);
 
   if (error) return { status: "error", error, warnings };
   if (!started) return { status: "starting", warnings };
@@ -152,7 +152,7 @@ function LiveTakeRow({ generation: g }: { generation: Generation }) {
           <div className="flex flex-wrap gap-1.5">
             <Button
               nativeButton={false}
-              render={<a href={take.url} download={`saize-${g.id.slice(0, 8)}.mp4`} />}
+              render={<a href={`${take.url}?download`} download={`saize-${g.id.slice(0, 8)}.mp4`} />}
               className="h-[34px] gap-1.5 rounded-[9px] px-3 text-[13px] font-bold"
             >
               <DownloadIcon className="size-3.5" />

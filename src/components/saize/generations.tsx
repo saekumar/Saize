@@ -46,9 +46,9 @@ export function GenerationsProvider({ children }: { children: React.ReactNode })
   const unconfirmed = generations.some((g) => !g.run && !g.error);
   useEffect(() => {
     if (!userId) return;
-    void syncGenerations();
+    void syncGenerations(userId);
     if (!unconfirmed || posting) return;
-    const timer = setInterval(syncGenerations, 3000);
+    const timer = setInterval(() => syncGenerations(userId), 3000);
     return () => clearInterval(timer);
   }, [userId, unconfirmed, posting]);
 
@@ -102,7 +102,10 @@ export function GenerationsProvider({ children }: { children: React.ReactNode })
   }, [userId]);
 
   const dismiss = useCallback((id: string) => {
+    const runId = getGenerations().find((g) => g.id === id)?.run?.runId;
     updateGenerations((list) => list.map((g) => (g.id === id ? { ...g, dismissed: true } : g)));
+    // If this fails, the video stays hidden in this browser only.
+    if (runId) void fetch(`/api/videos/${runId}`, { method: "DELETE", keepalive: true }).catch(() => {});
   }, []);
 
   return (

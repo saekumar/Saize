@@ -1,80 +1,65 @@
 import { createHash } from "node:crypto";
 import { auth } from "@clerk/nextjs/server";
 import { auth as triggerAuth, runs, tasks } from "@trigger.dev/sdk";
+import type { Video } from "@/lib/db/schema";
+import { createVideo, discardVideo, findVideo, listVideos, setVideoHidden, updateVideo } from "@/lib/db/videos";
 import { presets } from "@/lib/mock-data";
 import { videoBackend } from "@/lib/video/model";
 import { ownerTag } from "@/lib/video/owner";
+import { refreshVideo } from "@/lib/video/refresh";
 import {
-  failureMessage,
+  isUnfinished,
   queueVideoRequest,
   videoSettings,
-  warningsOf,
   type SavedVideo,
   type StartVideoResponse,
-  type VideoSettings,
 } from "@/lib/video/request";
 import type { generateVideo } from "@/trigger/generate-video";
 
 const modelName = videoBackend.label.split(" · ")[0];
 
-/** Read-only, and valid for as long as Google keeps the finished video. */
+/** Read-only, and far longer than any render takes. */
 function readToken(runIds: string[]) {
   return triggerAuth.createPublicToken({ scopes: { read: { runs: runIds } }, expirationTime: "48hr" });
 }
 
-/** The signed-in user's videos from the last 48 hours, newest first. */
+/** The signed-in user's videos, newest first. */
 export async function GET() {
   const { userId } = await auth();
   if (!userId) return Response.json({ error: "Sign in to see your videos." }, { status: 401 });
 
   try {
-    const { data } = await runs.list({
-      tag: ownerTag(userId),
-      taskIdentifier: "generate-video",
-      period: "2d",
-      limit: 50,
-    });
-    // Cancelled renders have nothing to show.
-    const listed = data.filter((run) => !run.isCancelled);
-    if (listed.length === 0) return Response.json([] satisfies SavedVideo[]);
-
-    const accessToken = await readToken(listed.map((run) => run.id));
-    const videos = await Promise.all(
-      listed.map(async (run): Promise<SavedVideo | null> => {
-        const request = await settingsOf(run);
-        if (!request) return null;
-        return {
-          id: typeof run.metadata?.id === "string" ? run.metadata.id : run.id,
-          userId,
-          request,
-          presetName: presets.find((p) => p.id === request.presetId)?.name,
-          modelName: typeof run.metadata?.modelName === "string" ? run.metadata.modelName : modelName,
-          startedAt: run.createdAt.getTime(),
-          run: { runId: run.id, accessToken },
-          completed: run.isSuccess,
-          // The list leaves out why a run failed, so look that up.
-          error: run.isCompleted && !run.isSuccess ? failureMessage(await runs.retrieve(run.id)) : undefined,
-          warnings: warningsOf(run.metadata),
-        };
-      }),
-    );
-    return Response.json(videos.filter((v) => v !== null));
+    const videos = await Promise.all((await listVideos(userId)).map(refreshVideo));
+    const following = videos.flatMap((v) => (v.runId && isUnfinished(v.status) ? [v.runId] : []));
+    const accessToken = following.length > 0 ? await readToken(following) : undefined;
+    return Response.json(videos.flatMap((video) => toSavedVideo(video, accessToken)));
   } catch (error) {
-    console.error("[videos] could not list the renders", error);
+    console.error("[videos] could not list the videos", error);
     return Response.json({ error: "Could not load your videos." }, { status: 502 });
   }
 }
 
-async function settingsOf(run: { id: string; metadata?: Record<string, unknown> }): Promise<VideoSettings | undefined> {
-  const saved = videoSettings.safeParse(run.metadata?.settings);
-  if (saved.success) return saved.data;
-  // Runs queued without that metadata still have the settings in their input.
-  const { payload } = await runs.retrieve(run.id);
-  return videoSettings.safeParse(payload).data;
+function toSavedVideo(video: Video, accessToken: string | undefined): SavedVideo[] {
+  // Cancelled renders have nothing to show.
+  if (!video.runId || video.status === "cancelled") return [];
+  return [
+    {
+      id: video.id,
+      userId: video.userId,
+      request: video.settings,
+      presetName: presets.find((p) => p.id === video.settings.presetId)?.name,
+      modelName: video.modelName,
+      startedAt: video.createdAt.getTime(),
+      run: { runId: video.runId, accessToken: isUnfinished(video.status) ? accessToken : undefined },
+      completed: video.status === "completed",
+      error: video.status === "failed" ? (video.error ?? "The render failed. Try again.") : undefined,
+      warnings: video.warnings,
+    },
+  ];
 }
 
 /**
- * Queues a render as a generate-video run on Trigger.dev and returns at once.
+ * Saves the video in the database, queues its render on Trigger.dev and returns at once.
  * Signed-in users only, since every render costs money. For the same reason, asking
  * for the same video again within 5 minutes returns the render already started, so a
  * double click, a second tab or a refresh can't pay twice. Failed renders don't count.
@@ -102,16 +87,43 @@ export async function POST(request: Request) {
     return Response.json({ error: "TRIGGER_SECRET_KEY is not set in .env." }, { status: 500 });
   }
 
+  // First of all, so there is never a paid render we have no record of.
   try {
-    const run = await tasks.trigger<typeof generateVideo>("generate-video", input, {
-      tags: [ownerTag(userId)],
-      idempotencyKey: createHash("sha256").update(JSON.stringify([userId, input])).digest("hex"),
-      idempotencyKeyTTL: "5m",
-      metadata: { id, modelName, settings: videoSettings.parse(input) },
-    });
-    return Response.json({ runId: run.id, accessToken: await readToken([run.id]) } satisfies StartVideoResponse);
+    if (!(await createVideo({ id, userId, settings: videoSettings.parse(input), modelName }))) {
+      const existing = await findVideo(userId, { id });
+      if (!existing?.runId) return Response.json({ error: "This video is already being started." }, { status: 409 });
+      return Response.json(await startedVideo(existing.runId));
+    }
+  } catch (error) {
+    console.error("[videos] could not save the video", error);
+    return Response.json({ error: "Could not reach the database, so nothing was started. Try again." }, { status: 503 });
+  }
+
+  try {
+    const run = await tasks.trigger<typeof generateVideo>(
+      "generate-video",
+      { ...input, videoId: id },
+      {
+        tags: [ownerTag(userId)],
+        idempotencyKey: createHash("sha256").update(JSON.stringify([userId, input])).digest("hex"),
+        idempotencyKeyTTL: "5m",
+        metadata: { videoId: id },
+      },
+    );
+    const [response, { metadata }] = await Promise.all([startedVideo(run.id), runs.retrieve(run.id)]);
+    if (metadata?.videoId === id) {
+      await updateVideo(id, { runId: run.id });
+    } else {
+      // Trigger.dev returned the render that was already going, so this one isn't needed.
+      await Promise.all([discardVideo(id), setVideoHidden(userId, run.id, false)]);
+    }
+    return Response.json(response);
   } catch (error) {
     console.error("[videos] could not queue the render", error);
     return Response.json({ error: "Could not queue the render. Try again." }, { status: 502 });
   }
+}
+
+async function startedVideo(runId: string): Promise<StartVideoResponse> {
+  return { runId, accessToken: await readToken([runId]) };
 }
