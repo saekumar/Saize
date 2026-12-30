@@ -98,6 +98,18 @@ export async function refreshBalance() {
   if (state.orgId === orgId) setState({ balance });
 }
 
+/** Coming back to the tab fires several events at once. */
+const REFRESH_AT_MOST_EVERY_MS = 10 * 1000;
+let lastLook = 0;
+
+/** Catches up with what teammates made and spent while this tab was in the background. */
+export function lookAgain() {
+  if (!state.orgId || Date.now() - lastLook < REFRESH_AT_MOST_EVERY_MS) return;
+  lastLook = Date.now();
+  void refreshList();
+  void refreshBalance();
+}
+
 const UNSURE = "Lost the connection. Checking whether it started…";
 
 /** Asks the server to start a generation. Resolves with something to tell the user, or null. */

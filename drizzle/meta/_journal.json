@@ -22,6 +22,13 @@
       "when": 1798630081277,
       "tag": "0002_teams_and_credits",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798632508233,
+      "tag": "0003_upload_limit",
+      "breakpoints": true
     }
   ]
 }

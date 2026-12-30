@@ -8,7 +8,7 @@ const SAME_CLICK = sql`interval '5 minutes'`;
 
 /** Makes everything that touches one organization's credits take turns, until the end of the transaction. */
 function takeTurns(orgId: string) {
-  return db().execute(sql`select pg_advisory_xact_lock(hashtextextended(${`credits:${orgId}`}, 0))`);
+  return db().execute(sql`select pg_advisory_xact_lock(hashtextextended('credits:' || ${orgId}::text, 0))`);
 }
 
 function balanceOf(orgId: string) {
@@ -110,20 +110,57 @@ export async function chargeGeneration(generation: NewGeneration): Promise<Charg
 
 /**
  * Marks a generation as failed or cancelled and gives its credits back. Leaves finished
- * ones alone, so a late check can't undo a result, and is safe to repeat.
+ * ones alone, so a late check can't undo a result, and is safe to repeat. With `onlyIfUnstarted`
+ * it also leaves alone what a run has picked up. Returns whether it changed anything.
  */
-export async function failGeneration(id: string, status: "failed" | "cancelled", error: string) {
-  await db().batch([
+export async function failGeneration(
+  id: string,
+  status: "failed" | "cancelled",
+  error: string,
+  { onlyIfUnstarted = false } = {},
+): Promise<boolean> {
+  const [, failed] = await db().batch([
+    db().execute(sql`
+      select pg_advisory_xact_lock(hashtextextended('credits:' || org_id, 0)) from generations where id = ${id}`),
     db().execute(sql`
       update generations set status = ${status}, error = ${error}
-      where id = ${id} and status in ('queued', 'rendering')`),
+      where id = ${id} and ${onlyIfUnstarted ? sql`status = 'queued' and run_id is null` : sql`status in ('queued', 'rendering')`}
+      returning id`),
+    // Credits from a month that is over, or that a new one replaced, expire the moment they come back.
+    // The clock rather than the start of the transaction, because it may have waited for its turn.
     db().execute(sql`
-      insert into credit_ledger (org_id, kind, amount, reference, note, user_name)
-      select g.org_id, 'refund', -spent.amount, 'refund:' || g.id, 'Refund: ' || spent.note, g.user_name
-      from generations g join credit_ledger spent on spent.reference = 'spend:' || g.id
-      where g.id = ${id} and g.status in ('failed', 'cancelled')
+      with spent as (
+        select s.org_id, s.amount, s.note, s.created_at, g.id, g.user_name
+        from generations g join credit_ledger s on s.reference = 'spend:' || g.id
+        where g.id = ${id} and g.status in ('failed', 'cancelled')
+      ), refund as (
+        insert into credit_ledger (org_id, kind, amount, reference, note, user_name)
+        select org_id, 'refund', -amount, 'refund:' || id, 'Refund: ' || note, user_name from spent
+        on conflict (reference) do nothing
+        returning org_id, amount, reference
+      )
+      insert into credit_ledger (org_id, kind, amount, reference, note)
+      select refund.org_id, 'expire', -refund.amount, 'expire:' || refund.reference, 'Refund from a past month expired'
+      from refund cross join spent
+      where not coalesce((
+        select last_grant.created_at <= spent.created_at and last_grant.expires_at > clock_timestamp()
+        from credit_ledger last_grant
+        where last_grant.org_id = spent.org_id and last_grant.kind = 'grant'
+        order by last_grant.created_at desc limit 1
+      ), false)
       on conflict (reference) do nothing`),
   ]);
+  return failed.rows.length > 0;
+}
+
+/** Whether the organization ever had a paid month. */
+export async function hasEverPaid(orgId: string) {
+  const [grant] = await db()
+    .select({ id: creditLedger.id })
+    .from(creditLedger)
+    .where(sql`${creditLedger.orgId} = ${orgId} and ${creditLedger.kind} = 'grant'`)
+    .limit(1);
+  return grant !== undefined;
 }
 
 /** The latest entries, newest first. */

@@ -11,8 +11,8 @@ import { geminiFile, uploadToGemini } from "@/lib/generation/gemini-files";
 import { interactionIdOf } from "@/lib/generation/gemini-omni";
 import { videoModel, warningMessages } from "@/lib/generation/models";
 import { MAX_CLIP_SECONDS, type Clip, type GenerationKind, type RequestOf } from "@/lib/generation/request";
+import { queueSave } from "@/lib/generation/save";
 import { readStoredFile, storeResult } from "@/lib/generation/storage";
-import { saveGeneration } from "@/trigger/save-generation";
 
 /** Waits over 5 seconds pause the run, so the render time itself uses no compute. */
 const CHECK_EVERY_SECONDS = 10;
@@ -129,10 +129,7 @@ async function keepVideo(
     logger.error("Could not record the finished video", { generationId, error: String(error) });
   }
   try {
-    await saveGeneration.trigger(
-      { generationId, url, mediaType, interactionId },
-      { idempotencyKey: `save-${generationId}` },
-    );
+    await queueSave({ generationId, url, mediaType, interactionId });
   } catch (error) {
     logger.error("Could not start saving the finished video", { generationId, error: String(error) });
   }

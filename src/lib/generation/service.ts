@@ -23,6 +23,8 @@ import { belongsTo } from "./storage";
 /** Google forgets how it made a video after 55 days, and with it the way to extend it. */
 const EXTENDABLE_FOR_MS = 50 * 24 * 60 * 60 * 1000;
 
+const SAVED_WITHIN_MS = 60 * 60 * 1000;
+
 /** Something the user can fix, with the HTTP status it goes out under. */
 export class RequestProblem extends Error {
   constructor(
@@ -86,10 +88,15 @@ async function followUp(
   try {
     runId = await queue(generation.request, id, generation.orgId);
   } catch (error) {
-    // Whatever reached Trigger.dev after all finds this cancelled, and stops before costing anything.
     console.error("[generations] could not queue", id, error);
-    await failGeneration(id, "cancelled", "This could not be queued.");
-    throw new RequestProblem(502, "Could not start this, so your credits were returned. Try again.");
+    // If it reached Trigger.dev after all, its run either finds this cancelled and stops before
+    // costing anything, or has already claimed it. Then it is being paid for, so it isn't refunded.
+    if (await failGeneration(id, "cancelled", "This could not be queued.", { onlyIfUnstarted: true })) {
+      throw new RequestProblem(502, "Could not start this, so your credits were returned. Try again.");
+    }
+    const started = await findGeneration(generation.orgId, id);
+    if (!started?.runId) throw error;
+    runId = started.runId;
   }
   await updateGeneration(id, { runId });
   return { id, run: { runId, accessToken: await readToken([runId]) } };
@@ -130,6 +137,15 @@ function isExtendable(generation: Generation) {
   );
 }
 
+/** Copying a video takes seconds. After an hour something is wrong, and there is no point in watching. */
+function isBeingSaved(generation: Generation) {
+  return (
+    generation.status === "completed" &&
+    generation.storagePath === null &&
+    Date.now() - generation.createdAt.getTime() < SAVED_WITHIN_MS
+  );
+}
+
 /** Read-only, and far longer than any run takes. */
 export function readToken(runIds: string[]) {
   return triggerAuth.createPublicToken({ scopes: { read: { runs: runIds } }, expirationTime: "48hr" });
@@ -150,6 +166,7 @@ export function toSaved(generation: Generation, accessToken: string | undefined)
     completed: generation.status === "completed",
     seconds: generation.seconds ?? undefined,
     file: generation.storagePath ?? undefined,
+    saving: isBeingSaved(generation),
     extendable: isExtendable(generation),
     error: generation.status === "failed" ? (generation.error ?? "This failed. Try again.") : undefined,
     warnings: generation.warnings,

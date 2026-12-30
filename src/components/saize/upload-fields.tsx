@@ -24,12 +24,12 @@ function useUpload(onError: (message: string | undefined) => void) {
     return Boolean(orgId);
   }
 
-  async function run(work: (orgId: string) => Promise<void>) {
+  async function run(work: () => Promise<void>) {
     if (!orgId) return;
     onError(undefined);
     setUploading(true);
     try {
-      await work(orgId);
+      await work();
     } catch (error) {
       if (!(error instanceof FileProblem)) console.error("Upload failed", error);
       onError(error instanceof FileProblem ? error.message : "The upload failed. Check your connection and try again.");
@@ -151,7 +151,7 @@ export function FrameSlot({
       label={`Add ${label.toLowerCase()}`}
       ready={ready}
       disabled={uploading}
-      onFiles={([file]) => file && run(async (orgId) => onChange(await uploadImage(orgId, file)))}
+      onFiles={([file]) => file && run(async () => onChange(await uploadImage(file)))}
       className="h-[116px]"
     >
       <PlusIcon className="size-4" aria-hidden />
@@ -207,9 +207,9 @@ export function ReferenceImages({
             ready={ready}
             disabled={uploading}
             onFiles={(files) =>
-              run(async (orgId) => {
+              run(async () => {
                 const room = files.slice(0, MAX_REFERENCES - paths.length);
-                onChange([...paths, ...(await Promise.all(room.map((file) => uploadImage(orgId, file))))]);
+                onChange([...paths, ...(await Promise.all(room.map((file) => uploadImage(file))))]);
               })
             }
             className="size-[70px] rounded-[10px]"
@@ -256,7 +256,7 @@ export function ClipField({
       onFiles={([file]) => {
         if (!file) return;
         setProgress(0);
-        void run(async (orgId) => onChange(await uploadClip(orgId, file, setProgress)));
+        void run(async () => onChange(await uploadClip(file, setProgress)));
       }}
       className="h-[172px] shrink-0"
     >

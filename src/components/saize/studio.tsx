@@ -6,6 +6,7 @@ import { useAuth, useOrganization, useUser } from "@clerk/nextjs";
 import {
   getServerState,
   getState,
+  lookAgain,
   openWorkspace,
   refreshBalance,
   refreshList,
@@ -39,6 +40,28 @@ export function StudioSync() {
     const timer = setInterval(refreshList, 3000);
     return () => clearInterval(timer);
   }, [unconfirmed]);
+
+  // Editing and remixing a new video need our own copy of it, which is ready moments after the video is.
+  const saving = saved?.some((g) => g.saving) ?? false;
+  useEffect(() => {
+    if (!saving) return;
+    const timer = setInterval(refreshList, 5000);
+    return () => clearInterval(timer);
+  }, [saving]);
+
+  // Teammates share the library and the credits. On return rather than on a timer, so that a
+  // forgotten tab doesn't keep the database awake.
+  useEffect(() => {
+    const onReturn = () => {
+      if (document.visibilityState === "visible") lookAgain();
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, []);
 
   return null;
 }

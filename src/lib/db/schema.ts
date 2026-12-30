@@ -74,3 +74,17 @@ export const creditLedger = pgTable(
 );
 
 export type LedgerEntry = typeof creditLedger.$inferSelect;
+
+/** One row per file a member was allowed to upload, to limit how much of our storage a workspace can fill. */
+export const uploads = pgTable(
+  "uploads",
+  {
+    path: text().primaryKey(),
+    /** Clerk organization id. */
+    orgId: text().notNull(),
+    /** The most the file can be. The upload itself is held to it. */
+    bytes: integer().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index().on(table.orgId, table.createdAt)],
+);

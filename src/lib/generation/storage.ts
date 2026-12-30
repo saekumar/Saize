@@ -1,6 +1,4 @@
-import { get, issueSignedToken, presignUrl, put } from "@vercel/blob";
-
-const LINK_LASTS_MS = 6 * 60 * 60 * 1000;
+import { get, put } from "@vercel/blob";
 
 const EXTENSIONS: Record<string, string> = {
   "video/mp4": "mp4",
@@ -32,28 +30,12 @@ export function belongsTo(orgId: string, pathname: string) {
   return pathname.startsWith(`uploads/${orgId}/`) || pathname.startsWith(`generations/${orgId}/`);
 }
 
-/** The stored file itself, or null if there is none. */
-export async function openStoredFile(pathname: string) {
-  const file = await get(pathname, { access: "private" });
-  if (!file?.stream) return null;
-  return {
-    stream: file.stream,
-    contentType: file.blob.contentType ?? "application/octet-stream",
-    size: file.blob.size,
-  };
-}
-
 /** A whole stored file in memory, for handing to a model. */
 export async function readStoredFile(pathname: string) {
-  const file = await openStoredFile(pathname);
-  if (!file) throw new Error("One of the files you added is no longer stored. Add it again.");
-  return { bytes: new Uint8Array(await new Response(file.stream).arrayBuffer()), mediaType: file.contentType };
-}
-
-/** A temporary link to one stored file. Check who is asking before handing it out. */
-export async function fileLink(pathname: string): Promise<string> {
-  const validUntil = Date.now() + LINK_LASTS_MS;
-  const token = await issueSignedToken({ pathname, operations: ["get"], validUntil });
-  const { presignedUrl } = await presignUrl(token, { operation: "get", pathname, access: "private", validUntil });
-  return presignedUrl;
+  const file = await get(pathname, { access: "private" });
+  if (!file?.stream) throw new Error("One of the files you added is no longer stored. Add it again.");
+  return {
+    bytes: new Uint8Array(await new Response(file.stream).arrayBuffer()),
+    mediaType: file.blob.contentType ?? "application/octet-stream",
+  };
 }

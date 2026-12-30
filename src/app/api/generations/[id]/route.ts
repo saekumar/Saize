@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { findGeneration, updateGeneration } from "@/lib/db/generations";
 import { downloadGeminiFile } from "@/lib/generation/gemini-files";
-import { fileLink, openStoredFile } from "@/lib/generation/storage";
+import { serveStoredFile } from "@/lib/generation/serve";
 import { requireMember } from "@/lib/workspace";
 
 const PASSED_HEADERS = ["content-type", "content-length", "content-range"];
@@ -24,7 +24,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/generations/
 
     const download = new URL(request.url).searchParams.has("download");
     const response = storagePath
-      ? await fromStorage(storagePath, download)
+      ? await serveStoredFile(storagePath, request, { whole: download })
       : await fromGoogle(sourceUrl!, request);
     if (download && response.ok) {
       const extension = storagePath?.split(".").pop() ?? "mp4";
@@ -38,20 +38,6 @@ export async function GET(request: Request, ctx: RouteContext<"/api/generations/
     console.error("[generations] could not open a file", error);
     return new Response("Could not load this file.", { status: 502 });
   }
-}
-
-async function fromStorage(pathname: string, download: boolean) {
-  if (!download) {
-    // The browser loads it straight from storage, which also handles skipping ahead.
-    const location = await fileLink(pathname);
-    return new Response(null, { status: 302, headers: { location, "cache-control": "private, max-age=3600" } });
-  }
-  // Browsers only save under our file name when the file comes from our own address.
-  const file = await openStoredFile(pathname);
-  if (!file) return new Response("Not found.", { status: 404 });
-  const headers = new Headers({ "content-type": file.contentType, "cache-control": "private, no-store" });
-  if (file.size) headers.set("content-length", String(file.size));
-  return new Response(file.stream, { headers });
 }
 
 /** Google's own copy of a video, for the moments before ours is saved. */

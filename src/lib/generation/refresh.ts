@@ -1,10 +1,10 @@
-import { NotFoundError, runs, tasks } from "@trigger.dev/sdk";
+import { NotFoundError, runs } from "@trigger.dev/sdk";
 import { failGeneration } from "@/lib/credits/ledger";
 import { updateGeneration } from "@/lib/db/generations";
 import type { Generation } from "@/lib/db/schema";
 import type { generateVideo } from "@/trigger/generate-video";
-import type { saveGeneration } from "@/trigger/save-generation";
 import { failureMessage, isUnfinished } from "./request";
+import { queueSave } from "./save";
 
 /** Tasks report their own progress. Only check up on one after giving it time to. */
 const TRUST_FOR_MS = 60 * 1000;
@@ -12,6 +12,8 @@ const TRUST_FOR_MS = 60 * 1000;
 const QUEUED_AFTER_MS = 5 * 60 * 1000;
 /** Tasks give up after 30 minutes, so by now it has certainly ended. */
 const LOST_AFTER_MS = 60 * 60 * 1000;
+/** Google deletes its copy of a video after this long. */
+const COPY_LASTS_MS = 48 * 60 * 60 * 1000;
 
 /**
  * Catches up a generation whose run ended without telling the database, e.g. because it was
@@ -19,9 +21,13 @@ const LOST_AFTER_MS = 60 * 60 * 1000;
  */
 export async function refreshGeneration(generation: Generation): Promise<Generation> {
   const age = Date.now() - generation.createdAt.getTime();
-  if (!isUnfinished(generation.status) || age < TRUST_FOR_MS) return generation;
+  if (age < TRUST_FOR_MS) return generation;
 
   try {
+    if (!isUnfinished(generation.status)) {
+      await saveIfMissed(generation, age);
+      return generation;
+    }
     return { ...generation, ...(await catchUp(generation.id, generation.runId, age)) };
   } catch (error) {
     console.error("[generations] could not check on", generation.id, error);
@@ -29,14 +35,20 @@ export async function refreshGeneration(generation: Generation): Promise<Generat
   }
 }
 
+/** A finished video whose copy was never queued would be lost once Google deletes its own. */
+async function saveIfMissed({ id, status, storagePath, sourceUrl, mediaType, interactionId }: Generation, age: number) {
+  if (status !== "completed" || storagePath || !sourceUrl || !mediaType || age > COPY_LASTS_MS) return;
+  await queueSave({ generationId: id, url: sourceUrl, mediaType, interactionId: interactionId ?? undefined });
+}
+
 async function catchUp(generationId: string, runId: string | null, age: number): Promise<Partial<Generation>> {
-  const fail = async (status: "failed" | "cancelled", error: string) => {
-    await failGeneration(generationId, status, error);
-    return { status, error };
-  };
+  const fail = async (status: "failed" | "cancelled", error: string, options?: { onlyIfUnstarted: boolean }) =>
+    // It may have moved on since we read it. Then the next look shows how.
+    (await failGeneration(generationId, status, error, options)) ? { status, error } : {};
 
   if (!runId) {
-    return age > QUEUED_AFTER_MS ? fail("failed", "This never started, so your credits were returned. Try again.") : {};
+    if (age < QUEUED_AFTER_MS) return {};
+    return fail("failed", "This never started, so your credits were returned. Try again.", { onlyIfUnstarted: true });
   }
 
   let run;
@@ -57,10 +69,7 @@ async function catchUp(generationId: string, runId: string | null, age: number):
   if (!url) return {};
   const change = { status: "completed" as const, sourceUrl: url, mediaType, interactionId };
   await updateGeneration(generationId, change);
-  await tasks.trigger<typeof saveGeneration>(
-    "save-generation",
-    { generationId, url, mediaType, interactionId },
-    { idempotencyKey: `save-${generationId}` },
-  );
+  // If this fails, saveIfMissed tries again the next time someone looks.
+  await queueSave({ generationId, url, mediaType, interactionId });
   return change;
 }

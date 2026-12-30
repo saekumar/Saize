@@ -21,6 +21,8 @@ export const MAX_CLIP_BYTES = 200 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 /** Uploads are deleted from our storage after this long. Results are kept. */
 export const UPLOAD_DAYS = 30;
+/** How much a workspace can have uploaded at once. Little until it first picks a plan, because anyone can create one. */
+export const MAX_STORED_BYTES = { free: 500 * 1024 * 1024, paid: 5 * 1024 * 1024 * 1024 };
 
 /** File extension per accepted type. */
 export const imageTypes: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
@@ -153,6 +155,8 @@ export type SavedGeneration = {
   seconds?: number;
   /** Set once the result is in our own storage, so it can be used as an input. */
   file?: string;
+  /** The result can be shown already, but is still on its way to our storage. */
+  saving?: boolean;
   /** Whether Gemini can still continue this video. */
   extendable: boolean;
   /** Why it failed, if it did. */
