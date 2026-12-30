@@ -1,35 +1,76 @@
-import { index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
-import type { VideoSettings } from "@/lib/video/request";
+import { sql } from "drizzle-orm";
+import { check, index, integer, jsonb, pgTable, real, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import type { GenerationRequest } from "@/lib/generation/request";
 
-/** One row per video a user asked for. Written before the paid render starts, so none can get lost. */
-export const videos = pgTable(
-  "videos",
+/** One row per video, image or voice-over. Written before the paid work starts, so none can get lost. */
+export const generations = pgTable(
+  "generations",
   {
-    /** Chosen by the browser, so the page can list the video before the server answers. */
+    /** Chosen by the browser, so the page can list it before the server answers. */
     id: uuid().primaryKey(),
-    /** Clerk user id. */
+    /** Clerk organization id. The whole team shares its library and credits. */
+    orgId: text().notNull(),
+    /** Clerk user id of the member who made it, and their name at the time. */
     userId: text().notNull(),
-    /** The Trigger.dev run doing the render. Empty until it is queued. */
+    userName: text().notNull(),
+    /** The Trigger.dev run doing the work. Empty until it is queued. */
     runId: text().unique(),
     status: text({ enum: ["queued", "rendering", "completed", "failed", "cancelled"] })
       .notNull()
       .default("queued"),
-    settings: jsonb().$type<VideoSettings>().notNull(),
+    request: jsonb().$type<GenerationRequest>().notNull(),
+    /** Hash of the member and the request, to spot the same click arriving twice. */
+    fingerprint: text().notNull(),
     modelName: text().notNull(),
+    /** Credits charged. The ledger has the entries themselves. */
+    cost: integer().notNull(),
     warnings: jsonb().$type<string[]>().notNull().default([]),
-    /** Why the render failed, if it did. */
+    /** Why it failed, if it did. */
     error: text(),
-    /** The video service's own copy, which it deletes after a while (48 hours for Google). */
+    /** Gemini's id for a finished video, which is what lets it be extended. */
+    interactionId: text(),
+    /** Length of the finished video. */
+    seconds: real(),
+    /** The provider's own copy, which it deletes after a while (48 hours for Google). */
     sourceUrl: text(),
     /** Our permanent copy in Vercel Blob. Empty until it is saved. */
     storagePath: text(),
     mediaType: text(),
-    sizeBytes: integer(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-    /** Set when the user removes the video from their list. The file is kept. */
+    /** Set when someone removes it from the library. The file is kept. */
     hiddenAt: timestamp({ withTimezone: true }),
   },
-  (table) => [index().on(table.userId, table.createdAt.desc())],
+  (table) => [index().on(table.orgId, table.createdAt.desc())],
 );
 
-export type Video = typeof videos.$inferSelect;
+export type Generation = typeof generations.$inferSelect;
+
+/**
+ * Every credit an organization got or spent. Rows are only ever added, and the balance is
+ * their sum. The unique reference makes each event count once, however often it is retried.
+ */
+export const creditLedger = pgTable(
+  "credit_ledger",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    /** Clerk organization id. */
+    orgId: text().notNull(),
+    kind: text({ enum: ["grant", "spend", "refund", "expire"] }).notNull(),
+    /** Positive adds credits, negative takes them. */
+    amount: integer().notNull(),
+    reference: text().notNull().unique(),
+    /** What the activity list shows. */
+    note: text().notNull(),
+    userName: text(),
+    /** For grants: when the paid month ends, and with it whatever is left. */
+    expiresAt: timestamp({ withTimezone: true }),
+    /** The clock rather than the start of the transaction, so entries made together keep their order. */
+    createdAt: timestamp({ withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    index().on(table.orgId, table.createdAt.desc()),
+    check("credit_ledger_sign", sql`(${table.kind} in ('grant', 'refund')) = (${table.amount} > 0)`),
+  ],
+);
+
+export type LedgerEntry = typeof creditLedger.$inferSelect;

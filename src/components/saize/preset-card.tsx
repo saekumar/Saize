@@ -1,63 +1,68 @@
-import { CheckIcon, PlayIcon } from "lucide-react";
-import { Frame, FrameTag } from "@/components/saize/frame";
-import type { Preset } from "@/lib/mock-data";
+import Image from "next/image";
+import { presetImage, type Preset } from "@/lib/presets";
 import { cn } from "@/lib/utils";
 
-/**
- * A motion preset. "gallery" is the tall card on Explore and Motion presets,
- * with its caption on the frame; "tile" is the pickable version in the picker.
- */
+/** A picture with a caption at the bottom. The shade keeps the caption readable on any picture. */
+export function PictureCard({
+  image,
+  title,
+  subtitle,
+  sizes,
+  className,
+}: {
+  image: string;
+  title: string;
+  subtitle?: string;
+  sizes: string;
+  className?: string;
+}) {
+  return (
+    <span className={cn("relative block overflow-hidden rounded-[14px] bg-card", className)}>
+      <Image
+        src={image}
+        alt=""
+        fill
+        sizes={sizes}
+        className="object-cover transition-transform duration-300 group-hover:scale-[1.03] motion-reduce:transition-none"
+      />
+      <span className="absolute inset-0 bg-linear-to-b from-transparent from-40% to-black/75" aria-hidden />
+      <span className="absolute inset-x-3.5 bottom-3 flex flex-col gap-0.5 text-left">
+        <span className="display-type text-lg leading-tight">{title}</span>
+        {subtitle && <span className="text-[13px] text-foreground/85">{subtitle}</span>}
+      </span>
+    </span>
+  );
+}
+
+/** One camera preset. Pressing it picks the preset. */
 export function PresetCard({
   preset,
-  variant = "gallery",
-  selected = false,
+  selected,
+  describe = false,
+  onPick,
   className,
 }: {
   preset: Preset;
-  variant?: "gallery" | "tile";
+  /** Leave out where picking leads away from the page, so there is nothing to mark. */
   selected?: boolean;
+  describe?: boolean;
+  onPick: (preset: Preset) => void;
   className?: string;
 }) {
-  if (variant === "tile") {
-    return (
-      <button
-        type="button"
-        aria-pressed={selected}
-        className={cn("group flex flex-col gap-2 text-left outline-none", className)}
-      >
-        <Frame
-          swatch={preset.swatch}
-          className={cn(
-            "aspect-[4/5] w-full transition-shadow group-hover:ring-2 group-hover:ring-foreground/30 group-focus-visible:ring-2 group-focus-visible:ring-ring",
-            selected && "ring-2 ring-brand group-hover:ring-brand",
-          )}
-        >
-          {selected && (
-            <span className="absolute top-2 right-2 flex size-[22px] items-center justify-center rounded-full bg-brand text-brand-foreground">
-              <CheckIcon className="size-3" strokeWidth={3} aria-hidden />
-            </span>
-          )}
-        </Frame>
-        <span className="display-type text-[15px]">{preset.name}</span>
-      </button>
-    );
-  }
-
   return (
-    <Frame
-      swatch={preset.swatch}
-      className={cn("flex aspect-[256/300] flex-col justify-between rounded-2xl p-3.5", className)}
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={() => onPick(preset)}
+      className="group rounded-[14px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <div className="flex justify-end">
-        <FrameTag>
-          <PlayIcon className="size-2.5 fill-current" aria-hidden />
-          0:05
-        </FrameTag>
-      </div>
-      <div className="flex flex-col gap-0.5">
-        <span className="display-type text-lg">{preset.name}</span>
-        <span className="text-xs text-foreground/75">{preset.description}</span>
-      </div>
-    </Frame>
+      <PictureCard
+        image={presetImage(preset.id)}
+        title={preset.name}
+        subtitle={describe ? preset.description : undefined}
+        sizes="(min-width: 1024px) 25vw, 50vw"
+        className={cn("aspect-[340/210]", selected && "ring-2 ring-brand", className)}
+      />
+    </button>
   );
 }
