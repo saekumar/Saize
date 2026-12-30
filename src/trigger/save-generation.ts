@@ -1,8 +1,9 @@
-import { AbortTaskRunError, logger, schemaTask } from "@trigger.dev/sdk";
+import { AbortTaskRunError, idempotencyKeys, logger, schemaTask } from "@trigger.dev/sdk";
 import { z } from "zod";
 import { getGeneration, updateGeneration } from "@/lib/db/generations";
 import { downloadGeminiFile } from "@/lib/generation/gemini-files";
 import { storeResult } from "@/lib/generation/storage";
+import { makeLightCopy } from "@/trigger/make-light-copy";
 
 /**
  * Copies a finished video from Google into our own storage, because Google deletes its
@@ -33,6 +34,14 @@ export const saveGeneration = schemaTask({
     const storagePath = await storeResult(await getGeneration(generationId), file.body, mediaType);
     await updateGeneration(generationId, { storagePath });
     logger.info("Video saved", { storagePath });
+
+    try {
+      const idempotencyKey = await idempotencyKeys.create(`light-${generationId}`, { scope: "global" });
+      await makeLightCopy.trigger({ generationId }, { idempotencyKey });
+    } catch (error) {
+      // The page plays the original instead, so this isn't worth saving the video all over again.
+      logger.error("Could not start the light copy", { generationId, error: String(error) });
+    }
     return { storagePath };
   },
 });

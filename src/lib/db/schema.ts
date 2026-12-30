@@ -35,6 +35,8 @@ export const generations = pgTable(
     sourceUrl: text(),
     /** Our permanent copy in Vercel Blob. Empty until it is saved. */
     storagePath: text(),
+    /** A smaller copy of a video, which is what the page plays. Empty until it is made. */
+    lightPath: text(),
     mediaType: text(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     /** Set when someone removes it from the library. The file is kept. */

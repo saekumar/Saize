@@ -13,6 +13,7 @@ import {
   EXTENDED_MAX_SECONDS,
   filesOf,
   isUnfinished,
+  mediaOf,
   modelName,
   type GenerationRequest,
   type SavedGeneration,
@@ -24,6 +25,7 @@ import { belongsTo } from "./storage";
 const EXTENDABLE_FOR_MS = 50 * 24 * 60 * 60 * 1000;
 
 const SAVED_WITHIN_MS = 60 * 60 * 1000;
+const LIGHT_WITHIN_MS = 15 * 60 * 1000;
 
 /** Something the user can fix, with the HTTP status it goes out under. */
 export class RequestProblem extends Error {
@@ -137,13 +139,12 @@ function isExtendable(generation: Generation) {
   );
 }
 
-/** Copying a video takes seconds. After an hour something is wrong, and there is no point in watching. */
+/** Copying a video takes seconds. After this long something is wrong, and there is no point in watching. */
 function isBeingSaved(generation: Generation) {
-  return (
-    generation.status === "completed" &&
-    generation.storagePath === null &&
-    Date.now() - generation.createdAt.getTime() < SAVED_WITHIN_MS
-  );
+  const age = Date.now() - generation.createdAt.getTime();
+  if (generation.status !== "completed") return false;
+  if (generation.storagePath === null) return age < SAVED_WITHIN_MS;
+  return mediaOf(generation.request.kind) === "video" && generation.lightPath === null && age < LIGHT_WITHIN_MS;
 }
 
 /** Read-only, and far longer than any run takes. */
@@ -167,6 +168,7 @@ export function toSaved(generation: Generation, accessToken: string | undefined)
     seconds: generation.seconds ?? undefined,
     file: generation.storagePath ?? undefined,
     saving: isBeingSaved(generation),
+    light: generation.lightPath !== null,
     extendable: isExtendable(generation),
     error: generation.status === "failed" ? (generation.error ?? "This failed. Try again.") : undefined,
     warnings: generation.warnings,

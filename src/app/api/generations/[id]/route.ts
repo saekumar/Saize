@@ -12,7 +12,10 @@ async function find(orgId: string, ctx: RouteContext<"/api/generations/[id]">) {
   return id.success ? findGeneration(orgId, id.data) : undefined;
 }
 
-/** Shows a finished video, image or voice-over to its workspace, or downloads it with ?download. */
+/**
+ * Shows a finished video, image or voice-over to its workspace. With ?light it sends the small copy
+ * of a video, and with ?download the original as a file.
+ */
 export async function GET(request: Request, ctx: RouteContext<"/api/generations/[id]">) {
   const member = await requireMember();
   if (member instanceof Response) return member;
@@ -22,7 +25,10 @@ export async function GET(request: Request, ctx: RouteContext<"/api/generations/
     const { storagePath, sourceUrl } = generation ?? {};
     if (!generation || (!storagePath && !sourceUrl)) return new Response("Not found.", { status: 404 });
 
-    const download = new URL(request.url).searchParams.has("download");
+    const { searchParams } = new URL(request.url);
+    if (searchParams.has("light") && generation.lightPath) return await serveStoredFile(generation.lightPath, request);
+
+    const download = searchParams.has("download");
     const response = storagePath
       ? await serveStoredFile(storagePath, request, { whole: download })
       : await fromGoogle(sourceUrl!, request);

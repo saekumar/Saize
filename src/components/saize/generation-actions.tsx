@@ -42,9 +42,14 @@ import {
   type SavedGeneration,
 } from "@/lib/generation/request";
 
-/** Where the result plays from. Only members of its workspace can open it. */
+/** Where the result itself is. Only members of its workspace can open it. */
 export function resultUrl({ id }: SavedGeneration) {
   return `/api/generations/${id}`;
+}
+
+/** What a player shows: the small copy, which starts sooner, once there is one. Begins just after any black first frame. */
+export function videoUrl(generation: SavedGeneration) {
+  return `${resultUrl(generation)}${generation.light ? "?light" : ""}#t=0.1`;
 }
 
 export function DownloadButton({ generation, compact }: { generation: SavedGeneration; compact?: boolean }) {

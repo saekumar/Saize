@@ -13,6 +13,7 @@ import {
   MoreMenu,
   resultUrl,
   ReuseButton,
+  videoUrl,
 } from "@/components/saize/generation-actions";
 import { InProgress, isLive, LiveProgress, RemixSteps } from "@/components/saize/live-progress";
 import { Segmented } from "@/components/saize/settings";
@@ -90,7 +91,7 @@ function VideoRow({ generation }: { generation: SavedGeneration }) {
           <Problem generation={generation} className={frame} />
         ) : (
           <video
-            src={`${resultUrl(generation)}#t=0.1`}
+            src={videoUrl(generation)}
             controls
             playsInline
             preload="metadata"
@@ -153,7 +154,7 @@ export function GenerationCard({ generation }: { generation: SavedGeneration }) 
         <Problem generation={generation} className={frame} />
       ) : media === "video" ? (
         <video
-          src={`${resultUrl(generation)}#t=0.1`}
+          src={videoUrl(generation)}
           controls
           playsInline
           preload="metadata"

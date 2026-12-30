@@ -155,8 +155,10 @@ export type SavedGeneration = {
   seconds?: number;
   /** Set once the result is in our own storage, so it can be used as an input. */
   file?: string;
-  /** The result can be shown already, but is still on its way to our storage. */
+  /** The result can be shown already, but a copy of it is still being made. */
   saving?: boolean;
+  /** Whether there is a small copy of the video to watch. */
+  light?: boolean;
   /** Whether Gemini can still continue this video. */
   extendable: boolean;
   /** Why it failed, if it did. */

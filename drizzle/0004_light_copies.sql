@@ -1,0 +1,1 @@
+ALTER TABLE "generations" ADD COLUMN "light_path" text;
