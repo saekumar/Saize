@@ -108,6 +108,7 @@
   font-stretch: 88%;
   text-transform: uppercase;
   letter-spacing: -0.01em;
+  word-spacing: 0.08em;
 }
 
 /* Small uppercase label above fields and sections */

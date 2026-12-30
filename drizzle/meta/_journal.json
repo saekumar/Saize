@@ -8,6 +8,20 @@
       "when": 1798625943738,
       "tag": "0000_create_videos",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798630074526,
+      "tag": "0001_drop_videos",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798630081277,
+      "tag": "0002_teams_and_credits",
+      "breakpoints": true
     }
   ]
 }

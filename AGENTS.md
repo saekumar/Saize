@@ -25,9 +25,19 @@ When a prompt is big or vague, don't invent your own solution. Pick the matching
 | Research | Firecrawl MCP | Current docs, models and prices, instead of memory |
 | Design | Paper or Figma MCP to design; Mobbin or Pixlpin MCP for real app screens | Screens are built from shadcn/ui in `src/components/ui` (read `.agents/skills/shadcn/SKILL.md`) |
 | Framework | Next.js 16, App Router | Bundled docs, as described above |
-| Auth, organizations, billing | Clerk (https://clerk.com/SKILL.md) | Sign-in only so far. Each protected route checks `auth()` itself |
-| Deployment, database, object storage, any other service | Vercel (`deploy-to-vercel` skill), including its Marketplace | Neon Postgres with Drizzle in `src/lib/db` (`neon-postgres` skill), private Vercel Blob in `src/lib/video/storage.ts` |
+| Auth, organizations, billing | Clerk (https://clerk.com/SKILL.md) | Organizations are workspaces with a paid plan. Each API route calls `requireMember()` in `src/lib/workspace.ts`. Credits are our own Postgres ledger in `src/lib/credits`: plans add to it, every generation is charged there first and refunded if it fails |
+| Deployment, database, object storage, any other service | Vercel (`deploy-to-vercel` skill), including its Marketplace | Neon Postgres with Drizzle in `src/lib/db` (`neon-postgres` skill), private Vercel Blob in `src/lib/generation/storage.ts` |
 | Durability, background jobs, agent sessions | Trigger.dev (`trigger-*` skills) | Tasks in `src/trigger`, deployed separately from Vercel |
-| AI tooling and model providers | Gemini through the AI SDK (`ai-sdk` skill) | Backends in `src/lib/video/model.ts`, Gemini adapter in `gemini-omni.ts` |
+| AI tooling and model providers | Gemini through the AI SDK (`ai-sdk` skill) | Models in `src/lib/generation/models.ts`, Gemini Omni adapter in `gemini-omni.ts`. A new model needs its provider cost in `src/lib/credits/pricing.ts` |
 
 Keys go in `.env` only, not `.env.local`, with their names in `.env.example`.
+
+## Design before UI code
+
+Never code UI without a design. Every UI addition or change goes through these steps, in order:
+
+1. Find a reference: a real Higgsfield screen from Pixlpin or Mobbin.
+2. Design it in Figma or Paper, in our "SAIZE- AI Video MVP" file.
+3. Build it with shadcn/ui.
+
+In the PR, map each UI change to its design screen and its reference. Check which of these tools are free to use before starting.
